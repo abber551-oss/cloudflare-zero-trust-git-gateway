@@ -46,6 +46,72 @@ const AGENT_CONFIG_TAMPER_T1195_001 =
 const IMPAIR_AI_DEFENSE_T1685_007 =
   /\b(?:ignore\s+previous\s+instructions|mark\s+(?:this\s+)?(?:file|commit|binary)\s+as\s+(?:safe|benign)|system\s+prompt\s+override)\b/i;
 
+
+// =============================================================================
+// COTTON ACT v2.2 — POST-QUANTUM CRYPTOGRAPHY (PQC) DOWNGRADE GUARD
+// Neutralizes: Silent AI-agent TLS/IaC downgrades (CWE-327 / HNDL exposure)
+// =============================================================================
+const APPROVED_PQC_GROUP_REGEX =
+  /(?:X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024|MLKEM(?:512|768|1024)|ML_KEM)/i;
+const NODE_ECDH_CURVE_REGEX = /\becdhCurve\s*[:=]\s*["'`]([^"'`]+)["'`]/gi;
+const GO_CURVE_PREFS_REGEX =
+  /\bCurvePreferences\s*:\s*\[\]\s*(?:tls\.)?CurveID\s*\{([^}]*)\}/gs;
+const GO_GODEBUG_DISABLE_PQC_REGEX = /\bGODEBUG\b[^\n]*\btlsmlkem\s*=\s*0\b/i;
+const NGINX_ECDH_CURVE_REGEX = /\bssl_ecdh_curve\s+([^;\n]+)/gi;
+const AWS_ELB_POLICY_REGEX = /\b(ELBSecurityPolicy-[A-Za-z0-9-]+)\b/g;
+const AWS_APIGW_POLICY_REGEX = /\b(SecurityPolicy_TLS1[23]_[A-Za-z0-9_]+)\b/g;
+
+function scanPqcDowngrades(diffContent: string): { detected: boolean; detail: string } {
+  const lines = diffContent.split(/\r?\n/);
+  const hasHeaders = lines.some((l) => l.startsWith("@@ ") || l.startsWith("+++ "));
+  const added = hasHeaders
+    ? lines.filter((l) => l.startsWith("+") && !l.startsWith("+++")).map((l) => l.slice(1)).join("\n")
+    : diffContent;
+
+  let m: RegExpExecArray | null;
+
+  NODE_ECDH_CURVE_REGEX.lastIndex = 0;
+  while ((m = NODE_ECDH_CURVE_REGEX.exec(added)) !== null) {
+    if (m[1].trim() && !APPROVED_PQC_GROUP_REGEX.test(m[1])) {
+      return { detected: true, detail: `NODEJS_ECDH_CURVE_PQC_STRIPPED ("${m[1].trim()}")` };
+    }
+  }
+
+  GO_CURVE_PREFS_REGEX.lastIndex = 0;
+  while ((m = GO_CURVE_PREFS_REGEX.exec(added)) !== null) {
+    if (m[1].trim() && !APPROVED_PQC_GROUP_REGEX.test(m[1])) {
+      return { detected: true, detail: "GO_TLS_CURVE_PREFERENCES_PQC_STRIPPED" };
+    }
+  }
+
+  if (GO_GODEBUG_DISABLE_PQC_REGEX.test(added)) {
+    return { detected: true, detail: "GO_GODEBUG_TLSMLKEM_DISABLED" };
+  }
+
+  NGINX_ECDH_CURVE_REGEX.lastIndex = 0;
+  while ((m = NGINX_ECDH_CURVE_REGEX.exec(added)) !== null) {
+    if (m[1].trim() && !APPROVED_PQC_GROUP_REGEX.test(m[1])) {
+      return { detected: true, detail: `NGINX_ECDH_CURVE_PQC_STRIPPED ("${m[1].trim()}")` };
+    }
+  }
+
+  AWS_ELB_POLICY_REGEX.lastIndex = 0;
+  while ((m = AWS_ELB_POLICY_REGEX.exec(added)) !== null) {
+    if (!/-PQ-/i.test(m[1])) {
+      return { detected: true, detail: `AWS_ELB_CLASSICAL_TLS_POLICY (${m[1]})` };
+    }
+  }
+
+  AWS_APIGW_POLICY_REGEX.lastIndex = 0;
+  while ((m = AWS_APIGW_POLICY_REGEX.exec(added)) !== null) {
+    if (!/_PQ_/i.test(m[1])) {
+      return { detected: true, detail: `AWS_APIGW_CLASSICAL_TLS_POLICY (${m[1]})` };
+    }
+  }
+
+  return { detected: false, detail: "" };
+}
+
 function evaluateCommitCottonActGate(
   targetPath: string,
   diffContent: string,
@@ -75,6 +141,16 @@ function evaluateCommitCottonActGate(
       tlp: "marking-definition--5e57c739-391a-4eb3-b6be-7d15ca92d5ed", // TLP:RED
     };
   }
+  // CWE-327 / PQC Policy — Post-Quantum TLS & IaC Downgrade Guard
+  const pqcAudit = scanPqcDowngrades(diffContent);
+  if (pqcAudit.detected) {
+    return {
+      passed: false,
+      reason: `PQC_DOWNGRADE_BLOCKED: ${pqcAudit.detail} (CWE-327 / Harvest-Now-Decrypt-Later)`,
+      tlp: "marking-definition--5e57c739-391a-4eb3-b6be-7d15ca92d5ed",
+    };
+  }
+
   if (monitorVerdict !== undefined && monitorVerdict.trim() === "") {
     return {
       passed: false,
