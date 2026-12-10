@@ -23,6 +23,12 @@ This repository implements a defense-in-depth containment architecture across fo
 
 ---
 
+### Cotton Act v2.2 — Post-Quantum Cryptography (PQC) Downgrade Guard
+- **Threat Mitigated (`CWE-327` / Harvest-Now-Decrypt-Later):** Prevents AI coding agents from silently stripping runtime post-quantum TLS key exchange defaults or pinning legacy cloud IaC TLS policies during security hardening or audit refactors.
+- **Deterministic Pre-Merge Enforcement (`HTTP 422`, `TLP:RED`):** Inspects added diff lines (`+`) in `src/index.ts` to block classical-only overrides in Node.js (`ecdhCurve` missing `X25519MLKEM768` / `ML-KEM`), Go `crypto/tls` (`CurvePreferences` omitting hybrid ML-KEM or `GODEBUG=tlsmlkem=0`), Nginx (`ssl_ecdh_curve`), and AWS ALB/API Gateway IaC policies (`ELBSecurityPolicy-2016-08` and other non-`-PQ-` policies).
+
+---
+
 ## 2. System Architecture
 
 ```text

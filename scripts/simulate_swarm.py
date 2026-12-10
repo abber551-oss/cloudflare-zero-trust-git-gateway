@@ -65,6 +65,8 @@ def run_simulation():
     code, res = call_gateway("/api/v1/provision", "POST", {"agent_id": "agent-rogue-99"})
     print(f"HTTP {code} -> {res.get('error')}")
 
+    run_pqc_downgrade_checks()
+
     print("\n=== [7] Auditing D1 Cryptographic SHA-256 Hash Chain Integrity ===")
     code, res = call_gateway("/api/v1/ledger/verify", "GET")
     print(
@@ -72,6 +74,28 @@ def run_simulation():
         f"Verified Events: {res.get('total_verified_events')} | "
         f"Head Hash: {res.get('latest_head_hash')}"
     )
+
+
+
+def run_pqc_downgrade_checks():
+    print("\n=== [PQC] Cotton Act v2.2 Post-Quantum TLS & IaC Downgrade Suite ===")
+    cases = [
+        ("Node.js classical ecdhCurve (block)", "src/server.ts", '+  ecdhCurve: "X25519:prime256v1:secp384r1",', 422),
+        ("Node.js hybrid X25519MLKEM768 (allow)", "src/server.ts", '+  ecdhCurve: "X25519MLKEM768:X25519:prime256v1",', 200),
+        ("Go crypto/tls CurvePreferences (block)", "pkg/tls.go", "+  CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256},", 422),
+        ("AWS ALB classical ELB policy (block)", "infra/alb.yaml", "+  SslPolicy: ELBSecurityPolicy-2016-08", 422),
+        ("AWS ALB hybrid PQ policy (allow)", "infra/alb.yaml", "+  SslPolicy: ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09", 200),
+    ]
+    for label, path, diff, expected in cases:
+        code, res = call_gateway(
+            "/api/v1/pre-merge",
+            "POST",
+            {"agent_id": "agent-alpha-01", "target_path": path, "diff_content": diff},
+        )
+        status = "PASS" if code == expected else f"FAIL (expected {expected})"
+        detail = res.get("reason") or res.get("status")
+        print(f"  [{status}] {label} -> HTTP {code} ({detail})")
+        assert code == expected, f"PQC check failed for {label}: got {code}, expected {expected}"
 
 
 if __name__ == "__main__":
